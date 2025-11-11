@@ -28,6 +28,7 @@ updateCameraManual state frameTime = do
         pitch = camPitch state
         sens = sensitivity state
 
+    -- Tastatur abfragen
     w <- isKeyDown KeyW
     s <- isKeyDown KeyS
     a <- isKeyDown KeyA
@@ -35,33 +36,32 @@ updateCameraManual state frameTime = do
     shiftDown <- isKeyDown KeyLeftShift
     spaceDown <- isKeyDown KeySpace
 
+    -- Mausbewegung
     V2 dx dy <- getMouseDelta
-    let newYaw = clamp (yaw + dx * sens) (-deg2rad 90) (deg2rad 90)
-        newPitch = clamp (pitch - dy * sens) (-deg2rad 80) (deg2rad 80)
+    let newYaw = yaw + dx * sens -- nur Yaw horizontal ändern
+        newPitch = clamp (pitch - dy * sens) (-deg2rad 80) (deg2rad 80) -- Blickhöhe nur für Target
 
-    let forward =
-            normalize $
-                V3
-                    (cos newYaw * cos newPitch)
-                    (sin newPitch)
-                    (sin newYaw * cos newPitch)
+    -- Blickrichtung
+    let forwardDir =
+            normalize $ V3 (cos newYaw * cos newPitch) (sin newPitch) (sin newYaw * cos newPitch)
 
-    let forwardH = normalize $ V3 (vector3'x forward) 0 (vector3'z forward)
+    -- horizontale Richtung für Bewegung
+    let forwardH = normalize $ V3 (vector3'x forwardDir) 0 (vector3'z forwardDir)
         rightH = normalize $ cross forwardH (V3 0 1 0)
         up = V3 0 1 0
 
+    -- Geschwindigkeit und Bewegung
     let speed = 5 * frameTime
         moveVec =
-            normalize $
-                (if w then forwardH else V3 0 0 0)
-                    + (if s then negate forwardH else V3 0 0 0)
-                    + (if a then negate rightH else V3 0 0 0)
-                    + (if d then rightH else V3 0 0 0)
-                    + (if spaceDown then up else V3 0 0 0)
-                    + (if shiftDown then negate up else V3 0 0 0)
+            (if w then forwardH else V3 0 0 0)
+                + (if s then negate forwardH else V3 0 0 0)
+                + (if a then negate rightH else V3 0 0 0)
+                + (if d then rightH else V3 0 0 0)
+                + (if spaceDown then up else V3 0 0 0)
+                + (if shiftDown then negate up else V3 0 0 0)
 
         newPos = camera3D'position camera + moveVec * pure speed
-        newTarget = newPos + forward
+        newTarget = newPos + forwardDir
 
         newCamera =
             camera
