@@ -1,14 +1,20 @@
+{-# LANGUAGE DuplicateRecordFields #-}
+{-# LANGUAGE NamedFieldPuns #-}
+{-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE PatternSynonyms #-}
+{-# LANGUAGE RecordWildCards #-}
 
 module MyLib (mainGame) where
 
 import Camera (CameraState (..), updateCameraManual)
 import Control.Monad (unless, when)
-import Data.Word (Word8)
+import Data.Word (Word16, Word8)
 import Debug.Trace (trace)
-import Linear (V3 (..), V4 (..))
-import Numeric (showFFloat)
-import Numeric.Noise.Perlin
+import Foreign
+import Foreign.C.Types
+import Linear (V2 (..), V3 (..), V4 (..))
+import Mesh
+import Noise
 import Raylib.Core
 import Raylib.Core.Camera
 import Raylib.Core.Models
@@ -25,48 +31,55 @@ assetsPath :: String
 assetsPath = "assets/"
 
 data GameState = GameState
-    { gsDebugMode :: Bool
-    , gsCamera :: CameraState
-    , gsShader :: Shader
-    , gsPointLightPos :: V3 Float
-    , gsCubeModel :: Model
-    , gsVoxels :: [(V3 Int, Word8)]
+    { debugMode :: Bool
+    , camera :: CameraState
+    , uiCamera :: Camera2D
+    , shader :: Shader
+    , pointLightPos :: V3 Float
+    , cubeModel :: Model
+    , voxels :: [(V3 Int, Voxel)]
+    , chunkModel :: Model
     }
 
-allVoxelPositions :: [V3 Int]
-allVoxelPositions = [V3 x y z | x <- [0 .. 7], y <- [0 .. 7], z <- [0 .. 7]]
+data VoxelType = Air | Stone | Grass | Dirt
+    deriving (Enum, Bounded, Eq, Show)
+
+type Voxel = Word8
+
+toVoxelType :: Voxel -> VoxelType
+toVoxelType v
+    | fromIntegral v <= fromEnum (maxBound :: VoxelType) = toEnum (fromIntegral v)
+    | otherwise = error $ "Invalid voxel type: " ++ show v
+
+fromVoxelType :: VoxelType -> Voxel
+fromVoxelType = fromIntegral . fromEnum
+
+voxelColor :: VoxelType -> Color
+voxelColor voxel = case voxel of
+    Air -> Color 0 0 0 0
+    Stone -> Color 100 100 100 255 -- gray
+    Grass -> Color 34 255 34 255 -- green
+    Dirt -> Color 139 69 19 255 -- brown
 
 voxelSize :: Float
 voxelSize = 0.1
 
-perlinSeed :: Int
-perlinSeed = 1
+allVoxelPositions :: [V3 Int]
+allVoxelPositions = [V3 x y z | x <- [0 .. 8], y <- [0 .. 10], z <- [0 .. 8]]
 
-perlinOctaves :: Int
-perlinOctaves = 5
-
-perlinScale :: Double
-perlinScale = 0.05
-
-perlinPersistence :: Double
-perlinPersistence = 0.5
-
-perlinNoise :: Perlin
-perlinNoise = perlin perlinSeed perlinOctaves perlinScale perlinPersistence
-
-voxel_at :: V3 Int -> Word8
-voxel_at (V3 x y z) =
-    let
-        n = noiseValue perlinNoise (fromIntegral x, fromIntegral z, 0)
-        v = abs n * 8
-        voxel = if fromIntegral y < v then 1 else 0
-     in
-        trace ("voxel_at " ++ show (x, y, z) ++ " -> noise = " ++ show n ++ ", v = " ++ show v ++ ", voxel = " ++ show voxel) $
-            fromIntegral voxel
+voxel_at :: V3 Int -> VoxelType
+voxel_at (V3 x y z)
+    | y > topY = Air
+    | y == topY = Grass
+    | y >= topY - 3 = Dirt
+    | otherwise = Stone
+  where
+    n = noise3D (fromIntegral x) (fromIntegral z) 0
+    topY = floor (abs n * 8) :: Int
 
 mainGame :: IO ()
 mainGame = do
-    window <- initWindow windowWidth windowHeight "Cube Shader Demo"
+    window <- initWindow windowWidth windowHeight "PureBlocks - Cube Shader Demo"
     setTargetFPS 60
     disableCursor
 
@@ -77,27 +90,34 @@ mainGame = do
                 (V3 0 1 0)
                 45
                 CameraPerspective
-        camState = CameraState camera3D 90 0 0.005
+        cameraState = CameraState camera3D 90 0 0.005
 
     let pointLightPos = V3 0 3 2
     shader <- makeShader window pointLightPos
     cubeMesh <- managed window $ genMeshCube voxelSize voxelSize voxelSize
     cubeModel <- managed window $ loadModelFromMesh cubeMesh
     let cubeModel' = setMaterialShader cubeModel 0 shader
-    let gsVoxels = map (\pos -> (pos, voxel_at pos)) allVoxelPositions
 
+    let voxels = map (\pos -> (pos, fromVoxelType (voxel_at pos))) allVoxelPositions
+
+    chunkMesh <- managed window $ pure (meshChunkCulled voxels)
+    chunkModel <- managed window $ loadModelFromMesh chunkMesh
+    let chunkModel' = setMaterialShader chunkModel 0 shader
+
+    let uiCamera = Camera2D (V2 0 0) (V2 0 0) 1 1
     let gameState =
             GameState
-                { gsDebugMode = False
-                , gsCamera = camState
-                , gsShader = shader
-                , gsPointLightPos = pointLightPos
-                , gsCubeModel = cubeModel'
-                , gsVoxels = gsVoxels
+                { debugMode = False
+                , camera = cameraState
+                , uiCamera = uiCamera
+                , shader
+                , pointLightPos
+                , cubeModel = cubeModel'
+                , voxels
+                , chunkModel = chunkModel'
                 }
 
     gameLoop window gameState
-
     closeWindow (Just window)
 
 gameLoop :: WindowResources -> GameState -> IO ()
@@ -105,48 +125,56 @@ gameLoop window gs = do
     shouldClose <- windowShouldClose
     unless shouldClose $ do
         frameTime <- getFrameTime
+        newCamState <- updateCameraManual gs.camera frameTime
 
-        newCamState <- updateCameraManual (gsCamera gs) frameTime
-        setShaderValue (gsShader gs) "viewPos" (ShaderUniformVec3 $ camera3D'position (cam3D newCamState)) window
+        setShaderValue
+            gs.shader
+            "viewPos"
+            (ShaderUniformVec3 $ camera3D'position (cam3D newCamState))
+            window
 
         ugs <- update gs
-        let gs' = ugs{gsCamera = newCamState}
+        let gs' = ugs{camera = newCamState}
 
         drawGame window gs'
-
         gameLoop window gs'
 
 update :: GameState -> IO GameState
 update gs = do
     r <- isKeyPressed KeyR
-    let newDebug = if r then not (gsDebugMode gs) else gsDebugMode gs
-    return gs{gsDebugMode = newDebug}
+    pure gs{debugMode = if r then not gs.debugMode else gs.debugMode}
 
 drawGame :: WindowResources -> GameState -> IO ()
 drawGame window gs = drawing $ do
     clearBackground Colors.black
-
-    mode3D (cam3D $ gsCamera gs) (draw3D gs)
-
-    drawText (show (cam3D (gsCamera gs))) 20 20 5 Colors.white
+    mode3D (cam3D gs.camera) (draw3D gs)
+    mode2D (gs.uiCamera) (draw2D gs)
 
 draw3D :: GameState -> IO ()
 draw3D gs = do
-    -- drawModel (gsCubeModel gs) (V3 0 1 0) 1 Colors.orange
-    -- when (gsDebugMode gs) $
-    --     drawModelWires (gsCubeModel gs) (V3 0 1 0) 1 Colors.black
+    drawModelWires gs.chunkModel (V3 0 0 0) 1 Colors.white
 
-    mapM_ (drawVoxel (gsCubeModel gs) (gsDebugMode gs)) (gsVoxels gs)
+    drawModel gs.chunkModel (V3 0 0 0) 1 Colors.red
 
-    let lightPos = gsPointLightPos gs
-        lightColor = Colors.yellow
+    drawModel gs.cubeModel (V3 0 0 0) 1 Colors.red
 
-    drawSphere lightPos 0.2 lightColor
-    when (gsDebugMode gs) $
+    let lightPos = gs.pointLightPos
+    drawSphere lightPos 0.2 Colors.yellow
+    when gs.debugMode $
         drawSphereWires lightPos 0.2 12 12 Colors.black
 
-drawVoxel :: Model -> Bool -> (V3 Int, Word8) -> IO ()
-drawVoxel _ _ (V3 _ _ _, 0) = return ()
+draw2D :: GameState -> IO ()
+draw2D gs = drawDebug gs
+
+drawDebug :: GameState -> IO ()
+drawDebug gs = do
+    fps <- getFPS
+    when gs.debugMode $ do
+        drawText (show fps) 20 20 20 Colors.white
+        drawText (show (camera3D'position (cam3D gs.camera))) 20 50 20 Colors.white
+
+drawVoxel :: Model -> Bool -> (V3 Int, Voxel) -> IO ()
+drawVoxel _ _ (V3 _ _ _, 0) = pure ()
 drawVoxel model wires (V3 x y z, voxel) = do
     let pos =
             V3
@@ -157,7 +185,7 @@ drawVoxel model wires (V3 x y z, voxel) = do
     when wires $
         drawModelWires model pos 1.01 Colors.black
 
-    drawModel model pos 1 Colors.red
+    drawModel model pos 1 (voxelColor (toVoxelType voxel))
 
 clamp :: Float -> Float -> Float -> Float
 clamp x l h = min h (max x l)
@@ -182,4 +210,4 @@ makeShader window pos = do
     setShaderValue shader "ambientLightColor" (ShaderUniformVec4 ambientColor) window
     setShaderValue shader "ambientStrength" (ShaderUniformFloat ambientStrength) window
 
-    return shader
+    pure shader

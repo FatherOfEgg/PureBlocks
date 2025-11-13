@@ -2,7 +2,10 @@ cabal-version:      3.0
 name:               PureBlocks
 version:            0.1.0.0
 synopsis:           A voxel game in Haskell.
--- description:
+description:        
+    A voxel game, with a lot of voxels,
+    written as an experiment to test Haskell's ability 
+    to handle a large and resource-intensive game.
 license:            GPL-3.0-or-later
 license-file:       LICENSE
 author:             StefanValentinT
@@ -19,7 +22,10 @@ common warnings
 library
     import:           warnings
     exposed-modules:  MyLib
-    other-modules: Camera, Mesh
+    other-modules: 
+        Camera
+        Mesh
+        Noise
     -- other-extensions:
     build-depends:    
         base ^>=4.21.0.0,
@@ -28,7 +34,8 @@ library
         vector, 
         array,
         random,
-        hsnoise
+        hsnoise,
+        containers
     hs-source-dirs:   src
     frameworks:       Cocoa OpenGL IOKit CoreVideo GLUT
     default-language: Haskell2010
