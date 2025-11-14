@@ -54,7 +54,7 @@ makeMesh vertices normals texcoords indices =
 meshChunkCulled :: [(V3 Int, Word8)] -> Mesh
 meshChunkCulled voxels =
     let mesh = makeMesh verts norms texs idxs
-     in trace (show mesh) mesh
+     in {- trace (show mesh) -} mesh
   where
     (vertsList, normsList, texsList, idxList, off) =
         foldl buildVoxel ([], [], [], [], 0) voxels
