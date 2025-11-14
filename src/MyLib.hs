@@ -100,7 +100,7 @@ mainGame = do
 
     let voxels = map (\pos -> (pos, fromVoxelType (voxel_at pos))) allVoxelPositions
 
-    chunkMesh <- managed window $ pure (meshChunkCulled voxels)
+    chunkMesh <- managed window $ meshChunkCulled voxels
     chunkModel <- managed window $ loadModelFromMesh chunkMesh
     let chunkModel' = setMaterialShader chunkModel 0 shader
 
