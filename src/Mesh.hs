@@ -10,6 +10,7 @@ import Data.Word (Word16, Word8)
 import Debug.Trace (trace)
 import Linear (V2 (..), V3 (..))
 import Raylib.Core
+import Raylib.Core.Models
 import Raylib.Types.Core.Models
 
 voxelSize :: Float
@@ -28,10 +29,10 @@ faceVertices =
     ]
 
 -- helper
-makeMesh :: V.Vector (V3 Float) -> V.Vector (V3 Float) -> V.Vector (V2 Float) -> UV.Vector Word16 -> Mesh
-makeMesh vertices normals texcoords indices =
-    Mesh
-        { mesh'vertexCount = V.length vertices
+makeMesh :: V.Vector (V3 Float) -> V.Vector (V3 Float) -> V.Vector (V2 Float) -> UV.Vector Word16 -> IO Mesh
+makeMesh vertices normals texcoords indices = do
+    let meshData = Mesh {
+        mesh'vertexCount = V.length vertices
         , mesh'triangleCount = UV.length indices `div` 3
         , mesh'vertices = V.toList vertices
         , mesh'normals = V.toList normals
@@ -50,8 +51,12 @@ makeMesh vertices normals texcoords indices =
         , mesh'vboId = Nothing
         }
 
+    uploadedMesh <- uploadMesh meshData False
 
-meshChunkCulled :: [(V3 Int, Word8)] -> Mesh
+    return uploadedMesh
+
+
+meshChunkCulled :: [(V3 Int, Word8)] -> IO Mesh
 meshChunkCulled voxels =
     let mesh = makeMesh verts norms texs idxs
      in {- trace (show mesh) -} mesh
