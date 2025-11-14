@@ -114,7 +114,7 @@ mainGame = do
                 , pointLightPos
                 , cubeModel = cubeModel'
                 , voxels
-                , chunkModel = chunkModel'
+                , chunkModel = chunkModel
                 }
 
     gameLoop window gameState
